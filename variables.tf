@@ -240,12 +240,22 @@ variable "monitoring" {
 }
 
 variable "network_interface" {
-  description = "Customize network interfaces to be attached at instance boot time"
+  description = "Customize network interfaces to be attached at instance boot time. Deprecated by the AWS provider: use `primary_network_interface` for the primary interface and `network_interface_attachments` for additional interfaces"
   type = map(object({
     delete_on_termination = optional(bool)
     device_index          = optional(number) # Will fall back to use map key as device index
     network_card_index    = optional(number)
     network_interface_id  = string
+  }))
+  default = null
+}
+
+variable "network_interface_attachments" {
+  description = "Additional (pre-existing) network interfaces to attach to the instance after it is created, keyed by an arbitrary name. Use together with `primary_network_interface` for the interface at device index 0"
+  type = map(object({
+    device_index         = optional(number) # Will fall back to use map key as device index
+    network_card_index   = optional(number)
+    network_interface_id = string
   }))
   default = null
 }
@@ -280,6 +290,14 @@ variable "placement_partition_number" {
   description = "Number of the partition the instance is in. Valid only if the `aws_placement_group` resource's `strategy` argument is set to `partition`"
   type        = number
   default     = null
+}
+
+variable "primary_network_interface" {
+  description = "An existing network interface to use as the primary network interface (device index 0) of the instance. Can't be specified together with `network_interface`, `vpc_security_group_ids`, `associate_public_ip_address` or `subnet_id`"
+  type = object({
+    network_interface_id = string
+  })
+  default = null
 }
 
 variable "private_dns_name_options" {

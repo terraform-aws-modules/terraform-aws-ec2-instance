@@ -20,6 +20,24 @@ locals {
     null,
   )
 
+  # A custom network interface is used as the primary (eth0) interface, so the instance-level
+  # networking arguments (subnet, security groups, source/destination check) must not be set
+  custom_network_interfaces = var.network_interface != null || var.primary_network_interface != null
+
+  # `primary_network_interface` is read-only on `aws_spot_instance_request`, so a custom primary
+  # interface of a spot instance is still passed as a `network_interface` with device index 0
+  spot_network_interface = merge(
+    var.network_interface != null ? var.network_interface : {},
+    var.primary_network_interface != null ? {
+      primary = {
+        delete_on_termination = null
+        device_index          = 0
+        network_card_index    = null
+        network_interface_id  = var.primary_network_interface.network_interface_id
+      }
+    } : {},
+  )
+
   instance_availability_zone = try(
     aws_instance.this[0].availability_zone,
     aws_instance.ignore_ami[0].availability_zone,
@@ -182,6 +200,14 @@ resource "aws_instance" "this" {
   placement_group_id         = var.placement_group_id
   placement_partition_number = var.placement_partition_number
 
+  dynamic "primary_network_interface" {
+    for_each = var.primary_network_interface != null ? [var.primary_network_interface] : []
+
+    content {
+      network_interface_id = primary_network_interface.value.network_interface_id
+    }
+  }
+
   dynamic "private_dns_name_options" {
     for_each = var.private_dns_name_options != null ? [var.private_dns_name_options] : []
 
@@ -223,7 +249,7 @@ resource "aws_instance" "this" {
   }
 
   secondary_private_ips       = var.secondary_private_ips
-  source_dest_check           = var.network_interface != null ? null : var.source_dest_check
+  source_dest_check           = local.custom_network_interfaces ? null : var.source_dest_check
   subnet_id                   = var.subnet_id
   tags                        = local.instance_tags
   tenancy                     = var.tenancy
@@ -231,7 +257,7 @@ resource "aws_instance" "this" {
   user_data_base64            = var.user_data_base64
   user_data_replace_on_change = var.user_data_replace_on_change
   volume_tags                 = var.enable_volume_tags ? merge(var.tags, var.volume_tags, { "Name" = var.name }) : null
-  vpc_security_group_ids      = var.network_interface == null ? local.vpc_security_group_ids : null
+  vpc_security_group_ids      = local.custom_network_interfaces ? null : local.vpc_security_group_ids
 
   dynamic "timeouts" {
     for_each = var.timeouts != null ? [var.timeouts] : []
@@ -392,6 +418,14 @@ resource "aws_instance" "ignore_ami" {
   placement_group_id         = var.placement_group_id
   placement_partition_number = var.placement_partition_number
 
+  dynamic "primary_network_interface" {
+    for_each = var.primary_network_interface != null ? [var.primary_network_interface] : []
+
+    content {
+      network_interface_id = primary_network_interface.value.network_interface_id
+    }
+  }
+
   dynamic "private_dns_name_options" {
     for_each = var.private_dns_name_options != null ? [var.private_dns_name_options] : []
 
@@ -433,7 +467,7 @@ resource "aws_instance" "ignore_ami" {
   }
 
   secondary_private_ips       = var.secondary_private_ips
-  source_dest_check           = var.network_interface != null ? null : var.source_dest_check
+  source_dest_check           = local.custom_network_interfaces ? null : var.source_dest_check
   subnet_id                   = var.subnet_id
   tags                        = local.instance_tags
   tenancy                     = var.tenancy
@@ -441,7 +475,7 @@ resource "aws_instance" "ignore_ami" {
   user_data_base64            = var.user_data_base64
   user_data_replace_on_change = var.user_data_replace_on_change
   volume_tags                 = var.enable_volume_tags ? merge(var.tags, var.volume_tags, { "Name" = var.name }) : null
-  vpc_security_group_ids      = var.network_interface == null ? local.vpc_security_group_ids : null
+  vpc_security_group_ids      = local.custom_network_interfaces ? null : local.vpc_security_group_ids
 
   dynamic "timeouts" {
     for_each = var.timeouts != null ? [var.timeouts] : []
@@ -582,11 +616,11 @@ resource "aws_spot_instance_request" "this" {
   monitoring = var.monitoring
 
   dynamic "network_interface" {
-    for_each = var.network_interface != null ? var.network_interface : {}
+    for_each = local.spot_network_interface
 
     content {
       delete_on_termination = network_interface.value.delete_on_termination
-      device_index          = try(network_interface.value.device_index, network_interface.key)
+      device_index          = coalesce(network_interface.value.device_index, network_interface.key)
       network_card_index    = network_interface.value.network_card_index
       network_interface_id  = network_interface.value.network_interface_id
 
@@ -624,7 +658,7 @@ resource "aws_spot_instance_request" "this" {
   }
 
   secondary_private_ips       = var.secondary_private_ips
-  source_dest_check           = var.network_interface != null ? null : var.source_dest_check
+  source_dest_check           = local.custom_network_interfaces ? null : var.source_dest_check
   subnet_id                   = var.subnet_id
   tags                        = local.instance_tags
   tenancy                     = var.tenancy
@@ -632,7 +666,7 @@ resource "aws_spot_instance_request" "this" {
   user_data_base64            = var.user_data_base64
   user_data_replace_on_change = var.user_data_replace_on_change
   volume_tags                 = var.enable_volume_tags ? merge(var.tags, var.volume_tags, { "Name" = var.name }) : null
-  vpc_security_group_ids      = var.network_interface == null ? local.vpc_security_group_ids : null
+  vpc_security_group_ids      = local.custom_network_interfaces ? null : local.vpc_security_group_ids
 
   dynamic "timeouts" {
     for_each = var.timeouts != null ? [var.timeouts] : []
@@ -656,6 +690,21 @@ resource "aws_ec2_tag" "spot_instance" {
   resource_id = aws_spot_instance_request.this[0].spot_instance_id
   key         = each.key
   value       = each.value
+}
+
+################################################################################
+# Network Interface Attachment(s)
+################################################################################
+
+resource "aws_network_interface_attachment" "this" {
+  for_each = { for k, v in var.network_interface_attachments != null ? var.network_interface_attachments : {} : k => v if local.create }
+
+  region = var.region
+
+  device_index         = coalesce(each.value.device_index, each.key)
+  instance_id          = local.instance_id
+  network_card_index   = each.value.network_card_index
+  network_interface_id = each.value.network_interface_id
 }
 
 ################################################################################
@@ -768,7 +817,7 @@ resource "aws_iam_instance_profile" "this" {
 ################################################################################
 
 locals {
-  create_security_group = var.create && var.create_security_group && var.network_interface == null
+  create_security_group = var.create && var.create_security_group && !local.custom_network_interfaces
   security_group_name   = try(coalesce(var.security_group_name, var.name), "")
 
   vpc_security_group_ids = local.create_security_group ? concat(var.vpc_security_group_ids, [aws_security_group.this[0].id]) : var.vpc_security_group_ids
