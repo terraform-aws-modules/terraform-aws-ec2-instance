@@ -93,10 +93,15 @@ module "ec2_network_interface" {
 
   name = "${local.name}-network-interface"
 
-  network_interface = {
-    0 = {
-      network_interface_id  = aws_network_interface.this.id
-      delete_on_termination = false
+  # Existing network interface used as the primary interface (device index 0)
+  primary_network_interface = {
+    network_interface_id = aws_network_interface.this.id
+  }
+
+  # Additional existing network interfaces are attached after the instance is created
+  network_interface_attachments = {
+    1 = {
+      network_interface_id = aws_network_interface.secondary.id
     }
   }
 
@@ -419,6 +424,11 @@ resource "aws_kms_key" "this" {
 }
 
 resource "aws_network_interface" "this" {
+  subnet_id       = element(module.vpc.private_subnets, 0)
+  security_groups = [module.security_group.security_group_id]
+}
+
+resource "aws_network_interface" "secondary" {
   subnet_id       = element(module.vpc.private_subnets, 0)
   security_groups = [module.security_group.security_group_id]
 }

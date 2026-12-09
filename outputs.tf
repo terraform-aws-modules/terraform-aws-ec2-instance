@@ -63,6 +63,11 @@ output "primary_network_interface_id" {
   )
 }
 
+output "network_interface_attachment_ids" {
+  description = "Map of `network_interface_attachments` keys to the ID of the network interface attachment"
+  value       = { for k, v in aws_network_interface_attachment.this : k => v.attachment_id }
+}
+
 output "private_dns" {
   description = "The private DNS name assigned to the instance. Can only be used inside the Amazon EC2, and only available if you've enabled DNS hostnames for your VPC"
   value = try(
